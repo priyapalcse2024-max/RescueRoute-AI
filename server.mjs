@@ -2,13 +2,24 @@ import 'dotenv/config'
 import express from 'express'
 
 const app = express()
-const port = 3001
-const allowedOrigin = 'http://localhost:5173'
+const port = process.env.PORT || 3001
+
+const allowedOrigins = [
+  'http://localhost:5173',
+  process.env.FRONTEND_URL,
+].filter(Boolean)
 
 app.use((req, res, next) => {
-  res.header('Access-Control-Allow-Origin', allowedOrigin)
+  const origin = req.headers.origin
+
+  if (allowedOrigins.includes(origin)) {
+    res.header('Access-Control-Allow-Origin', origin)
+  }
+
+  res.header('Vary', 'Origin')
   res.header('Access-Control-Allow-Methods', 'POST, OPTIONS')
   res.header('Access-Control-Allow-Headers', 'Content-Type')
+
   if (req.method === 'OPTIONS') return res.sendStatus(204)
   next()
 })
@@ -41,9 +52,7 @@ async function findNearbyHospitals(latitude, longitude) {
         body: new URLSearchParams({ data: query }),
       })
 
-      if (!response.ok) {
-        throw new Error(`Map service returned ${response.status}`)
-      }
+      if (!response.ok) throw new Error(`Map service returned ${response.status}`)
 
       const data = await response.json()
 
@@ -60,9 +69,7 @@ async function findNearbyHospitals(latitude, longitude) {
 
           return {
             name: tags.name || tags['name:en'] || 'Hospital (name not listed)',
-            address: [tags['addr:suburb'], tags['addr:city']]
-              .filter(Boolean)
-              .join(', '),
+            address: [tags['addr:suburb'], tags['addr:city']].filter(Boolean).join(', '),
             latitude: point[0],
             longitude: point[1],
           }
@@ -84,7 +91,7 @@ async function askGemini(apiKey, question, hospitalContext) {
   const body = {
     systemInstruction: {
       parts: [{
-        text: `You are RescueRoute Guide, an educational emergency-preparedness assistant. Reply briefly and calmly in the user's language. Never diagnose, prescribe treatment, or claim to contact emergency services. If someone may be in immediate danger, tell them to contact local emergency services and follow the operator's instructions. For hospital questions, use only the supplied public listings. Say listings may be incomplete or outdated. Do not invent distance, hours, phone numbers, services, or medical rankings. Context: ${hospitalContext}`,
+        text: `You are RescueRoute Guide, an educational emergency-preparedness assistant. Reply briefly and calmly in the user's language. Never diagnose, prescribe treatment, or claim to contact emergency services. If someone may be in immediate danger, tell them to contact local emergency services and follow the operator's instructions. For hospital questions, use only supplied public listings. Say listings may be incomplete or outdated. Never invent details or claim results are medically ranked. Context: ${hospitalContext}`,
       }],
     },
     contents: [{ role: 'user', parts: [{ text: question }] }],
@@ -94,9 +101,7 @@ async function askGemini(apiKey, question, hospitalContext) {
   let lastMessage = ''
 
   for (let attempt = 0; attempt < 2; attempt += 1) {
-    if (attempt > 0) {
-      await new Promise((resolve) => setTimeout(resolve, 1800))
-    }
+    if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, 1800))
 
     const response = await fetch(url, {
       method: 'POST',
@@ -131,16 +136,12 @@ app.post('/api/guide', async (req, res) => {
   const location = req.body?.location
 
   if (!question || question.length > 1000) {
-    return res.status(400).json({
-      error: 'Enter a question under 1000 characters.',
-    })
+    return res.status(400).json({ error: 'Enter a question under 1000 characters.' })
   }
 
   const apiKey = process.env.GEMINI_API_KEY
   if (!apiKey) {
-    return res.status(500).json({
-      error: 'Gemini key is missing from the .env file.',
-    })
+    return res.status(500).json({ error: 'Gemini key is missing from backend settings.' })
   }
 
   let hospitalContext = 'No location or hospital results were supplied.'
@@ -160,8 +161,7 @@ app.post('/api/guide', async (req, res) => {
         : 'No hospital listings were returned near the shared location. Do not invent hospitals.'
     } catch (error) {
       console.error('OpenStreetMap search failed:', error.message)
-      hospitalContext =
-        'The public hospital search services are unavailable right now. Do not invent a list.'
+      hospitalContext = 'Public hospital search services are unavailable. Do not invent a list.'
     }
   }
 
@@ -176,6 +176,6 @@ app.post('/api/guide', async (req, res) => {
   }
 })
 
-app.listen(port, () => {
-  console.log(`RescueRoute AI backend running at http://localhost:${port}`)
+app.listen(port, '0.0.0.0', () => {
+  console.log(`RescueRoute AI backend running on port ${port}`)
 })
