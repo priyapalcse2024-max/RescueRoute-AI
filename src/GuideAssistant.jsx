@@ -1,5 +1,8 @@
 import { useState } from 'react'
 
+const API_BASE_URL =
+  import.meta.env.VITE_API_URL || 'http://localhost:3001'
+
 const buttonStyle = {
   position: 'fixed',
   right: 24,
@@ -53,13 +56,10 @@ export default function GuideAssistant() {
     setBusy(true)
 
     try {
-      const response = await fetch('http://localhost:3001/api/guide', {
+      const response = await fetch(`${API_BASE_URL}/api/guide`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          question: text,
-          location,
-        }),
+        body: JSON.stringify({ question: text, location }),
       })
 
       const data = await response.json()
@@ -72,7 +72,7 @@ export default function GuideAssistant() {
     } catch (requestError) {
       setError(
         requestError.message.includes('Failed to fetch')
-          ? 'Could not reach the guide. Check that the backend terminal is running.'
+          ? 'Could not reach the guide. Check the backend address and try again.'
           : requestError.message,
       )
     } finally {
@@ -98,7 +98,7 @@ export default function GuideAssistant() {
 
   function shareLocationAndSearch() {
     if (!navigator.geolocation) {
-      setError('Location is not available in this browser. Use the hospital search on the main page instead.')
+      setError('Location is not available in this browser. Use hospital search on the main page instead.')
       return
     }
 
@@ -111,8 +111,10 @@ export default function GuideAssistant() {
           latitude: result.coords.latitude,
           longitude: result.coords.longitude,
         }
+        const text =
+          question.trim() ||
+          'Show nearby hospital listings and summarize the closest options.'
 
-        const text = question.trim() || 'Show nearby hospital listings and summarize the closest options.'
         setSharingLocation(false)
         await sendQuestion(text, location)
       },
