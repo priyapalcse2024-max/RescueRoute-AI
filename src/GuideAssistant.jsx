@@ -3,6 +3,11 @@ import { useState } from 'react'
 const API_BASE_URL =
   import.meta.env.VITE_API_URL || 'http://localhost:3001'
 
+const hospitalSearchEndpoints = [
+  'https://overpass-api.de/api/interpreter',
+  'https://overpass.kumi.systems/api/interpreter',
+]
+
 const buttonStyle = {
   position: 'fixed',
   right: 24,
@@ -36,6 +41,61 @@ const panelStyle = {
   fontFamily: 'Arial, sans-serif',
 }
 
+async function loadHospitalsNear(latitude, longitude) {
+  const query = `
+    [out:json][timeout:20];
+    (
+      node["amenity"="hospital"](around:10000,${latitude},${longitude});
+      way["amenity"="hospital"](around:10000,${latitude},${longitude});
+      relation["amenity"="hospital"](around:10000,${latitude},${longitude});
+    );
+    out center tags;
+  `
+
+  let lastError
+
+  for (const endpoint of hospitalSearchEndpoints) {
+    try {
+      const response = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ data: query }),
+      })
+
+      if (!response.ok) throw new Error(`Map search returned ${response.status}`)
+
+      const data = await response.json()
+
+      return data.elements
+        .map((item) => {
+          const tags = item.tags || {}
+          const point = item.lat
+            ? [item.lat, item.lon]
+            : item.center
+              ? [item.center.lat, item.center.lon]
+              : null
+
+          if (!point) return null
+
+          return {
+            name: tags.name || tags['name:en'] || 'Hospital (name not listed)',
+            address: [tags['addr:suburb'], tags['addr:city']]
+              .filter(Boolean)
+              .join(', '),
+            latitude: point[0],
+            longitude: point[1],
+          }
+        })
+        .filter(Boolean)
+        .slice(0, 12)
+    } catch (error) {
+      lastError = error
+    }
+  }
+
+  throw lastError || new Error('Public hospital search is unavailable.')
+}
+
 export default function GuideAssistant() {
   const [open, setOpen] = useState(false)
   const [question, setQuestion] = useState('')
@@ -49,7 +109,7 @@ export default function GuideAssistant() {
     },
   ])
 
-  async function sendQuestion(text, location = null) {
+  async function sendQuestion(text, hospitals = []) {
     setMessages((current) => [...current, { role: 'user', text }])
     setQuestion('')
     setError('')
@@ -59,7 +119,7 @@ export default function GuideAssistant() {
       const response = await fetch(`${API_BASE_URL}/api/guide`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ question: text, location }),
+        body: JSON.stringify({ question: text, hospitals }),
       })
 
       const data = await response.json()
@@ -72,7 +132,7 @@ export default function GuideAssistant() {
     } catch (requestError) {
       setError(
         requestError.message.includes('Failed to fetch')
-          ? 'Could not reach the guide. Check the backend address and try again.'
+          ? 'Could not reach the guide. Please try again shortly.'
           : requestError.message,
       )
     } finally {
@@ -89,7 +149,7 @@ export default function GuideAssistant() {
       /hospital|clinic|near me|nearby|closest|nearest|location|address/i.test(text)
 
     if (asksForHospitals) {
-      setError('To search nearby public hospital listings, choose “Share location & find hospitals”.')
+      setError('For nearby listings, choose “Share location & find hospitals”.')
       return
     }
 
@@ -98,7 +158,7 @@ export default function GuideAssistant() {
 
   function shareLocationAndSearch() {
     if (!navigator.geolocation) {
-      setError('Location is not available in this browser. Use hospital search on the main page instead.')
+      setError('Location is not available. Use hospital search on the main page instead.')
       return
     }
 
@@ -107,20 +167,25 @@ export default function GuideAssistant() {
 
     navigator.geolocation.getCurrentPosition(
       async (result) => {
-        const location = {
-          latitude: result.coords.latitude,
-          longitude: result.coords.longitude,
-        }
-        const text =
-          question.trim() ||
-          'Show nearby hospital listings and summarize the closest options.'
+        try {
+          const hospitals = await loadHospitalsNear(
+            result.coords.latitude,
+            result.coords.longitude,
+          )
+          const text =
+            question.trim() ||
+            'Show nearby hospital listings and summarize the closest options.'
 
-        setSharingLocation(false)
-        await sendQuestion(text, location)
+          setSharingLocation(false)
+          await sendQuestion(text, hospitals)
+        } catch {
+          setSharingLocation(false)
+          setError('Public hospital search is busy. Try the hospital search on the main page.')
+        }
       },
       () => {
         setSharingLocation(false)
-        setError('Location permission was not granted. You can use hospital search on the main page.')
+        setError('Location permission was not granted. You can search by area on the main page.')
       },
       { enableHighAccuracy: true, timeout: 12000 },
     )
@@ -167,7 +232,7 @@ export default function GuideAssistant() {
             disabled={busy || sharingLocation}
             style={{ margin: '0 12px 10px', padding: 10, border: '1px solid #375148', borderRadius: 8, color: '#c4f0df', background: '#1b302a', cursor: 'pointer' }}
           >
-            {sharingLocation ? 'Waiting for permission…' : '◎ Share location & find hospitals'}
+            {sharingLocation ? 'Searching nearby…' : '◎ Share location & find hospitals'}
           </button>
 
           <form onSubmit={handleSubmit} style={{ display: 'flex', gap: 8, padding: 12, borderTop: '1px solid #293835' }}>
